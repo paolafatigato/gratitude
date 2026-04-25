@@ -2118,7 +2118,18 @@ async function init(user) {
 
 let _initialized = false;
 
+// Fallback: if Firebase auth doesn't respond in 8s (e.g. mobile QUIC errors),
+// load the app anyway using cached local data (or show login if no cache).
+const _authTimeout = setTimeout(() => {
+  if (!_initialized) {
+    _initialized = true;
+    console.warn('Firebase auth timed out — loading from local cache.');
+    init(null); // null = treat as logged-out; shows login modal
+  }
+}, 8000);
+
 onAuthStateChanged(auth, async user => {
+  clearTimeout(_authTimeout);
   if (!_initialized) {
     _initialized = true;
     await init(user);
