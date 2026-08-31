@@ -1204,3 +1204,12 @@ body {
 .avatar-btn:hover .avatar-img {
   transform: scale(1.08);
 }
+
+.chart-label--clickable { cursor: pointer; transition: color var(--transition); }
+.chart-label--clickable:hover { color: var(--color-accent); text-decoration: underline; }
+
+@keyframes entryJumpPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(0,0,0,0); }
+  20%, 60% { box-shadow: 0 0 0 4px var(--color-accent); }
+}
+.entry-text.jump-highlight { animation: entryJumpPulse 2s ease; }

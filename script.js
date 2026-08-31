@@ -686,7 +686,7 @@ function renderStatsModal(catRange='all') {
     { img:'symbols/star.png', value:available,   label:'Points Available' },
     { img:'symbols/fire.png', value:current,     label:'Current Streak'  },
     { img:'symbols/trophy.png', value:best,        label:'Best Streak'     },
-    { img:'symbols/graph.png', value:totalDays,   label:'Total Days Completed' },
+    { img:'symbols/graph.png', value:totalDays,   label:'Total Days' },
     { img:'symbols/write.png', value:entryStars,  label:'Total Entries'   },
   ].forEach(({ icon, img, value, label }) => {
     const iconHTML = img ? `<img src="${img}" class="stats-card-icon-img" onerror="this.replaceWith(icon||'')">` : `<div class="stats-card-icon">${icon}</div>`;
@@ -776,8 +776,40 @@ function renderCategoryChart(all,range) {
   const emojiFor=l => { const c=settings.categories.find(c=>c.label===l); return c?c.emoji:'✦'; };
   sorted.forEach(([label,count]) => {
     const pct=Math.round((count/maxCount)*100);
-    chart.innerHTML+=`<div class="chart-row"><div class="chart-label">${emojiFor(label)} ${label}</div><div class="chart-bar-wrap"><div class="chart-bar" style="width:${pct}%"></div></div><div class="chart-count">${count}</div></div>`;
+    chart.innerHTML+=`<div class="chart-row"><div class="chart-label chart-label--clickable" data-cat-label="${label}" title="Go to the last entry in this category">${emojiFor(label)} ${label}</div><div class="chart-bar-wrap"><div class="chart-bar" style="width:${pct}%"></div></div><div class="chart-count">${count}</div></div>`;
   });
+  chart.querySelectorAll('.chart-label--clickable').forEach(el => {
+    el.addEventListener('click', () => goToLastEntryForCategory(el.dataset.catLabel));
+  });
+}
+
+/** Trova il giorno + indice dell'entrata più recente che usa questa categoria */
+function findLastEntryForCategory(all, label) {
+  const keys = Object.keys(all).sort();
+  for (let i = keys.length - 1; i >= 0; i--) {
+    const key = keys[i];
+    const gratitudes = all[key]?.gratitudes || [];
+    for (let j = gratitudes.length - 1; j >= 0; j--) {
+      if (gratitudes[j].category === label) return { dateKey: key, index: j };
+    }
+  }
+  return null;
+}
+
+/** Dal modal Stats, salta al giorno/entrata dove questa categoria è stata usata l'ultima volta */
+async function goToLastEntryForCategory(label) {
+  const found = findLastEntryForCategory(loadAllData(), label);
+  if (!found) return;
+  document.getElementById('statsModal').style.display = 'none';
+  state.currentDate = keyToDate(found.dateKey);
+  await renderDay(found.dateKey);
+  renderCalendar();
+  const entryEl = document.querySelector(`.gratitude-entry[data-index="${found.index}"]`);
+  if (!entryEl) return;
+  entryEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const textarea = entryEl.querySelector('.entry-text');
+  textarea.classList.add('jump-highlight');
+  setTimeout(() => textarea.classList.remove('jump-highlight'), 2000);
 }
 
 function getLast6Months() {
