@@ -134,6 +134,9 @@ function renderSettingsUI() {
   settings.categories.sort((a,b) => a.order - b.order).forEach((cat, idx) => {
     const row = document.createElement('div');
     row.className = 'settings-cat-row' + (cat.active ? '' : ' cat-inactive');
+    row._catRef = cat; // riferimento vivo, serve per il riordino drag&drop
+    const handle = document.createElement('span');
+    handle.className='cat-drag-handle'; handle.textContent='⠿'; handle.title='Drag to reorder';
     const emojiIn = document.createElement('input');
     emojiIn.type='text'; emojiIn.value=cat.emoji; emojiIn.className='cat-emoji-input'; emojiIn.maxLength=2;
     emojiIn.oninput = () => { cat.emoji=emojiIn.value; saveSettings(); updateCategoryDropdowns(); renderStatsModal('all'); };
@@ -146,9 +149,10 @@ function renderSettingsUI() {
     const delBtn = document.createElement('button');
     delBtn.className='cat-del-btn'; delBtn.textContent='✕';
     delBtn.onclick = () => { settings.categories.splice(idx,1); saveSettings(); updateCategoryDropdowns(); renderSettingsUI(); renderStatsModal('all'); };
-    row.append(emojiIn, labelIn, toggle, delBtn);
+    row.append(handle, emojiIn, labelIn, toggle, delBtn);
     list.appendChild(row);
   });
+  enableCategoryDragReorder(list);
   const addBtn = document.createElement('button');
   addBtn.className='cat-add-btn'; addBtn.textContent='+ Add category';
   addBtn.onclick = () => {
@@ -157,6 +161,48 @@ function renderSettingsUI() {
   };
   section.append(list, addBtn);
   container.appendChild(section);
+}
+
+/** Drag-to-reorder for the category list in Settings.
+    Uses Pointer Events (not native HTML5 drag&drop) so it works
+    identically with mouse and touch — important since students
+    will mostly use this from a phone. */
+function enableCategoryDragReorder(list) {
+  list.querySelectorAll('.cat-drag-handle').forEach(handle => {
+    handle.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      const dragRow = handle.closest('.settings-cat-row');
+      const pointerId = e.pointerId;
+      dragRow.classList.add('dragging');
+
+      const onMove = ev => {
+        if (ev.pointerId !== pointerId) return;
+        const rows = [...list.querySelectorAll('.settings-cat-row:not(.dragging)')];
+        const afterRow = rows.find(row => {
+          const box = row.getBoundingClientRect();
+          return ev.clientY < box.top + box.height / 2;
+        });
+        if (afterRow) list.insertBefore(dragRow, afterRow);
+        else list.appendChild(dragRow);
+      };
+
+      const onUp = ev => {
+        if (ev.pointerId !== pointerId) return;
+        dragRow.classList.remove('dragging');
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onUp);
+        document.removeEventListener('pointercancel', onUp);
+        const newCategories = [...list.querySelectorAll('.settings-cat-row')].map(r => r._catRef);
+        newCategories.forEach((c, i) => { c.order = i + 1; });
+        settings.categories = newCategories;
+        saveSettings(); updateCategoryDropdowns(); renderStatsModal('all');
+      };
+
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp);
+      document.addEventListener('pointercancel', onUp);
+    });
+  });
 }
 
 
@@ -254,7 +300,7 @@ function calcStats() {
   });
 
   /* No completed days yet — return entry stars already earned */
-  if (!completedDays.length) return { current:0, best:0, earned:entryStars, entryStars, streakBonus:0 };
+  if (!completedDays.length) return { current:0, best:0, earned:entryStars, entryStars, streakBonus:0, totalDays:0 };
 
   /* ── Running streak per day ── */
   const runningStreak = [1];
@@ -272,7 +318,7 @@ function calcStats() {
   const streakBonus = runningStreak
     .filter(s => s > CONFIG.STREAK_BONUS_THRESHOLD).length * CONFIG.STREAK_BONUS_PER_DAY;
 
-  return { current, best, earned: entryStars + streakBonus, entryStars, streakBonus };
+  return { current, best, earned: entryStars + streakBonus, entryStars, streakBonus, totalDays: completedDays.length };
 }
 
 /** Points available to spend = earned − spent so far in shop */
@@ -409,7 +455,9 @@ function readFormData() {
     category: el.querySelector('.entry-category').value,
     photoUrl: el.dataset.photoUrl || '',
   }));
-  return { gratitudes, happiness: parseInt(document.getElementById('happiness-slider').value, 10) };
+  const sliderEl = document.getElementById('happiness-slider');
+  const happiness = sliderEl.dataset.unset === 'true' ? null : parseInt(sliderEl.value, 10);
+  return { gratitudes, happiness };
 }
 
 function createEntryElement(index, removable=false, data=null) {
@@ -470,9 +518,10 @@ async function renderDay(dateKey) {
   const gratitudes = data?.gratitudes || [];
   const count = Math.max(gratitudes.length, CONFIG.MIN_ENTRIES);
   for (let i=0; i<count; i++) list.appendChild(createEntryElement(i, i>=CONFIG.MIN_ENTRIES, gratitudes[i]||null));
-  const val = data?.happiness ?? 5;
+  const hasHappiness = data?.happiness != null;
+  const val = hasHappiness ? data.happiness : 10;
   document.getElementById('happiness-slider').value = val;
-  updateHappinessUI(val);
+  updateHappinessUI(val, !hasHappiness);
   const { dayName, dateStr } = formatDate(state.currentDate);
   document.getElementById('display-day').textContent  = dayName;
   document.getElementById('display-date').textContent = dateStr;
@@ -492,13 +541,21 @@ async function renderDay(dateKey) {
   }
 }
 
-function updateHappinessUI(value) {
-  document.getElementById('happiness-value').textContent = value;
-  const emojiEl = document.getElementById('happiness-emoji');
+function updateHappinessUI(value, unset = false) {
+  const sliderEl = document.getElementById('happiness-slider');
+  const valueEl  = document.getElementById('happiness-value');
+  const emojiEl  = document.getElementById('happiness-emoji');
+
+  valueEl.textContent = unset ? '–' : value;
   emojiEl.src = 'emojis/' + value + '.png';
   emojiEl.alt = CONFIG.HAPPINESS_EMOJIS[value-1];
   emojiEl.style.transform = 'scale(1.2)';
   setTimeout(() => { emojiEl.style.transform=''; }, 200);
+
+  sliderEl.classList.toggle('is-unset', unset);
+  sliderEl.dataset.unset = unset ? 'true' : 'false';
+  valueEl.classList.toggle('is-unset', unset);
+  emojiEl.classList.toggle('is-unset', unset);
 }
 
 
@@ -617,7 +674,7 @@ function toggleCalendar(forceOpen) {
 function openStatsModal() { renderStatsModal('all'); document.getElementById('statsModal').style.display='flex'; }
 
 function renderStatsModal(catRange='all') {
-  const all=loadAllData(); const { current, best, earned, entryStars, streakBonus }=calcStats();
+  const all=loadAllData(); const { current, best, earned, entryStars, totalDays }=calcStats();
   const available=getAvailablePoints();
   const shopState=getShopState();
 
@@ -629,8 +686,8 @@ function renderStatsModal(catRange='all') {
     { img:'symbols/star.png', value:available,   label:'Points Available' },
     { img:'symbols/fire.png', value:current,     label:'Current Streak'  },
     { img:'symbols/trophy.png', value:best,        label:'Best Streak'     },
-    { img:'symbols/write.png', value:entryStars,  label:'Entry Stars'     },
-    { icon:'💥', value:streakBonus, label:'Streak Bonuses'  },
+    { img:'symbols/graph.png', value:totalDays,   label:'Total Days Completed' },
+    { img:'symbols/write.png', value:entryStars,  label:'Total Entries'   },
   ].forEach(({ icon, img, value, label }) => {
     const iconHTML = img ? `<img src="${img}" class="stats-card-icon-img" onerror="this.replaceWith(icon||'')">` : `<div class="stats-card-icon">${icon}</div>`;
     summaryRow.innerHTML+=`<div class="stats-card">${iconHTML}<div class="stats-card-value">${value}</div><div class="stats-card-label">${label}</div></div>`;
@@ -1640,7 +1697,7 @@ const MISSIONS = [
     desc: 'Log sadness (≤ 3) but still complete all 3 gratitude entries that day',
     target: 1,
     progress: (all) => Object.values(all)
-      .filter(d => d.happiness <= 3 && d.completed).length,
+      .filter(d => d.happiness != null && d.happiness <= 3 && d.completed).length,
   },
 
   /* ── CATEGORY MISSIONS ── */
@@ -1972,7 +2029,7 @@ function initEventListeners() {
 
   // Happiness slider
   document.getElementById('happiness-slider').addEventListener('input', e => {
-    updateHappinessUI(parseInt(e.target.value,10)); triggerAutoSave(false);
+    updateHappinessUI(parseInt(e.target.value,10), false); triggerAutoSave(false);
   });
   document.getElementById('happiness-slider').addEventListener('change', () => triggerAutoSave(true));
 
@@ -2118,18 +2175,7 @@ async function init(user) {
 
 let _initialized = false;
 
-// Fallback: if Firebase auth doesn't respond in 8s (e.g. mobile QUIC errors),
-// load the app anyway using cached local data (or show login if no cache).
-const _authTimeout = setTimeout(() => {
-  if (!_initialized) {
-    _initialized = true;
-    console.warn('Firebase auth timed out — loading from local cache.');
-    init(null); // null = treat as logged-out; shows login modal
-  }
-}, 8000);
-
 onAuthStateChanged(auth, async user => {
-  clearTimeout(_authTimeout);
   if (!_initialized) {
     _initialized = true;
     await init(user);

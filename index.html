@@ -283,14 +283,15 @@
           <span class="section-icon"></span>
           How do I feel today?
         </h2>
-        <div class="happiness-control">
-          <img class="happiness-emoji" id="happiness-emoji" src="emojis/5.png" alt="😐" />
-          <div class="slider-wrap">
-            <input type="range" id="happiness-slider" min="1" max="10" value="5" class="happiness-slider" />
-            <div class="slider-labels"><span>1</span><span>5</span><span>10</span></div>
-          </div>
-          <span class="happiness-value" id="happiness-value">5</span>
-        </div>
+
+<div class="happiness-control">
+  <img class="happiness-emoji is-unset" id="happiness-emoji" src="emojis/10.png" alt="🥰" />
+  <div class="slider-wrap">
+    <input type="range" id="happiness-slider" min="1" max="10" value="10" class="happiness-slider is-unset" data-unset="true" />
+    <div class="slider-labels"><span>1</span><span>5</span><span>10</span></div>
+  </div>
+  <span class="happiness-value is-unset" id="happiness-value">–</span>
+</div>
       </section>
 
     </main>

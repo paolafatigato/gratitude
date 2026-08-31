@@ -187,6 +187,15 @@ body {
 .settings-section h3 { font-family: var(--font-display); font-size: 1.1rem; color: var(--color-text-muted); margin-bottom: var(--space-sm); }
 .settings-cat-list { margin-bottom: var(--space-md); display: flex; flex-direction: column; gap: var(--space-xs); }
 .settings-cat-row { display: flex; align-items: center; gap: var(--space-xs); }
+.settings-cat-list { margin-bottom: var(--space-md); display: flex; flex-direction: column; gap: var(--space-xs); }
+.settings-cat-row { display: flex; align-items: center; gap: var(--space-xs); }
+.settings-cat-row.cat-inactive { opacity: 0.45; }
+.settings-cat-row.dragging { opacity: 0.6; box-shadow: 0 4px 10px rgba(0,0,0,0.12); border-radius: var(--radius-sm); }
+.cat-drag-handle {
+  cursor: grab; color: var(--color-text-muted); font-size: 1rem;
+  padding: 0 2px; touch-action: none; user-select: none; flex-shrink: 0;
+}
+.cat-drag-handle:active { cursor: grabbing; }
 .settings-cat-row.cat-inactive { opacity: 0.45; }
 .cat-emoji-input {
   width: 2.4em; text-align: center; font-size: 1.1em;
@@ -801,8 +810,28 @@ body {
   -webkit-appearance: none; appearance: none;
   width: 22px; height: 22px; background: var(--accent-gradient, var(--color-accent));
   border-radius: 50%; box-shadow: 0 2px 6px var(--shadow-accent);
-  cursor: grab; transition: transform var(--transition);
+  cursor: grab; transition: transform var(--transition), background var(--transition);
 }
+.happiness-slider::-webkit-slider-thumb:active { cursor: grabbing; transform: scale(1.2); }
+.happiness-slider::-moz-range-thumb {
+  width: 22px; height: 22px; background: var(--accent-gradient, var(--color-accent));
+  border-radius: 50%; border: none; box-shadow: 0 2px 6px var(--shadow-accent);
+  cursor: grab; transition: background var(--transition);
+}
+
+/* Pallino "non impostato": chiaro finché non lo trascini */
+.happiness-slider.is-unset::-webkit-slider-thumb {
+  background: var(--color-highlight);
+  border: 2px solid var(--color-border);
+  box-shadow: none;
+}
+.happiness-slider.is-unset::-moz-range-thumb {
+  background: var(--color-highlight);
+  border: 2px solid var(--color-border);
+  box-shadow: none;
+}
+.happiness-value.is-unset,
+.happiness-emoji.is-unset { opacity: 0.45; }
 .happiness-slider::-webkit-slider-thumb:active { cursor: grabbing; transform: scale(1.2); }
 .happiness-slider::-moz-range-thumb {
   width: 22px; height: 22px; background: var(--accent-gradient, var(--color-accent));
