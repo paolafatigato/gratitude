@@ -1,5 +1,14 @@
-const CACHE_NAME = 'gratitude-v1';
-const APP_SHELL = ['./', './index.html', './style.css', './script.js', './manifest.json', './offline.html'];
+const CACHE_NAME = 'gratitude-v2';
+const APP_SHELL = [
+  './', './index.html', './style.css', './script.js', './manifest.json', './offline.html', './icon.png',
+  './avatars/default.png', './symbols/fire.png', './symbols/star.png', './symbols/cart.png',
+  './symbols/arrow.png', './symbols/settings.png',
+  ...Array.from({ length: 10 }, (_, i) => `./emojis/${i + 1}.png`),
+];
+// Versioned or content-addressed files the app needs to start without a connection.
+const isLibrary = url =>
+  (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) ||
+  url.hostname === 'fonts.gstatic.com' || url.hostname === 'fonts.googleapis.com';
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));
@@ -8,29 +17,34 @@ self.addEventListener('install', event => {
 
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
+
+async function store(request, response) {
+  if (response.ok) (await caches.open(CACHE_NAME)).put(request, response.clone());
+  return response;
+}
 
 self.addEventListener('fetch', event => {
   const { request } = event;
   if (request.method !== 'GET') return;
-
   const url = new URL(request.url);
-  if (url.hostname.includes('googleapis.com') || url.hostname.includes('gstatic.com') || url.hostname.includes('firebaseio.com')) {
-    return; // lascia passare Firebase/Google direttamente in rete
-  }
 
-  if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(() => caches.match('./offline.html')));
+  if (isLibrary(url)) {
+    event.respondWith(caches.match(request).then(hit => hit || fetch(request).then(res => store(request, res))));
     return;
   }
+  if (url.origin !== self.location.origin) return;   // Firebase data always goes to the network
 
+  // Own files: network first, so a new version shows up at once; cache when offline.
   event.respondWith(
-    caches.match(request).then(cached => cached || fetch(request).then(res => {
-      if (res.ok) { const clone = res.clone(); caches.open(CACHE_NAME).then(c => c.put(request, clone)); }
-      return res;
-    }).catch(() => cached))
+    fetch(request)
+      .then(res => store(request, res))
+      .catch(async () =>
+        (await caches.match(request, { ignoreSearch: true })) ||
+        (request.mode === 'navigate' ? caches.match('./offline.html') : Response.error()))
   );
 });

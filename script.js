@@ -90,14 +90,33 @@ const CONFIG = {
   PHOTO_QUALITY:  0.75,
 };
 
-const state = { currentDate: new Date() };
+const state = { currentDate: new Date(), renderedKey: null };
 
 
 /* ╔══════════════════════════════╗
    ║  3. SETTINGS SYSTEM          ║
    ╚══════════════════════════════╝ */
 
-let settings = { categories: [...CONFIG.DEFAULT_CATEGORIES] };
+const defaultSettings = () => ({ categories: CONFIG.DEFAULT_CATEGORIES.map(c => ({ ...c })) });
+let settings = defaultSettings();
+
+/** Anything the user typed goes through this before entering innerHTML. */
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+}
+
+/** <option> list. A saved category that was renamed, hidden or deleted stays
+    selectable, so re-saving an old day never silently drops it. */
+function categoryOptionsHTML(selected = '') {
+  const cats = getActiveCategories();
+  const opts = ['<option value="">No category</option>',
+    ...cats.map(c => `<option value="${esc(c.label)}" ${selected===c.label?'selected':''}>${esc(c.emoji)} ${esc(c.label)}</option>`)];
+  if (selected && !cats.some(c => c.label === selected)) {
+    const old = settings.categories.find(c => c.label === selected);
+    opts.push(`<option value="${esc(selected)}" selected>${esc(old?.emoji || '✦')} ${esc(selected)}</option>`);
+  }
+  return opts.join('');
+}
 
 function saveSettings() {
   localStorage.setItem(CONFIG.getUserStorageKey(CONFIG.SETTINGS_STORAGE_KEY), JSON.stringify(settings));
@@ -114,14 +133,7 @@ function getActiveCategories() {
   return settings.categories.filter(c => c.active).sort((a,b) => a.order - b.order);
 }
 function updateCategoryDropdowns() {
-  const opts = ['<option value="">No category</option>',
-    ...getActiveCategories().map(c =>
-      `<option value="${c.label}">${c.emoji} ${c.label}</option>`)
-  ].join('');
-  document.querySelectorAll('.entry-category').forEach(sel => {
-    const prev = sel.value; sel.innerHTML = opts;
-    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
-  });
+  document.querySelectorAll('.entry-category').forEach(sel => { sel.innerHTML = categoryOptionsHTML(sel.value); });
 }
 function renderSettingsUI() {
   const container = document.getElementById('settingsUI');
@@ -138,16 +150,16 @@ function renderSettingsUI() {
     const handle = document.createElement('span');
     handle.className='cat-drag-handle'; handle.textContent='⠿'; handle.title='Drag to reorder';
     const emojiIn = document.createElement('input');
-    emojiIn.type='text'; emojiIn.value=cat.emoji; emojiIn.className='cat-emoji-input'; emojiIn.maxLength=2;
+    emojiIn.type='text'; emojiIn.value=cat.emoji; emojiIn.className='cat-emoji-input'; emojiIn.maxLength=8; emojiIn.setAttribute('aria-label','Category emoji');
     emojiIn.oninput = () => { cat.emoji=emojiIn.value; saveSettings(); updateCategoryDropdowns(); renderStatsModal('all'); };
     const labelIn = document.createElement('input');
-    labelIn.type='text'; labelIn.value=cat.label; labelIn.className='cat-label-input';
+    labelIn.type='text'; labelIn.value=cat.label; labelIn.className='cat-label-input'; labelIn.placeholder='Category name'; labelIn.setAttribute('aria-label','Category name');
     labelIn.oninput = () => { cat.label=labelIn.value; saveSettings(); updateCategoryDropdowns(); renderStatsModal('all'); };
     const toggle = document.createElement('input');
-    toggle.type='checkbox'; toggle.checked=cat.active; toggle.className='cat-active-toggle';
+    toggle.type='checkbox'; toggle.checked=cat.active; toggle.className='cat-active-toggle'; toggle.setAttribute('aria-label','Show this category');
     toggle.onchange = () => { cat.active=toggle.checked; saveSettings(); updateCategoryDropdowns(); renderSettingsUI(); renderStatsModal('all'); };
     const delBtn = document.createElement('button');
-    delBtn.className='cat-del-btn'; delBtn.textContent='✕';
+    delBtn.className='cat-del-btn'; delBtn.textContent='✕'; delBtn.setAttribute('aria-label','Delete category');
     delBtn.onclick = () => { settings.categories.splice(idx,1); saveSettings(); updateCategoryDropdowns(); renderSettingsUI(); renderStatsModal('all'); };
     row.append(handle, emojiIn, labelIn, toggle, delBtn);
     list.appendChild(row);
@@ -219,33 +231,56 @@ function loadAllData() {
 function saveAllData(data) {
   try {
     localStorage.setItem(CONFIG.getUserStorageKey(CONFIG.STORAGE_KEY), JSON.stringify(data));
-  } catch(e) {}
+    return true;
+  } catch(e) { return false; }
 }
+const isNewer = (a, b) => (a?.savedAt || '') > (b?.savedAt || '');
+const withTimeout = (promise, ms) => Promise.race([
+  promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))
+]);
+const entryRef = key => doc(db,'users',auth.currentUser.uid,'entries',key);
+
+/** Sends one day to the cloud without blocking the UI. Offline, Firestore
+    keeps the promise pending; the local copy is re-sent at the next sync. */
+function pushDay(dateKey, dayData) {
+  if (!auth.currentUser) return;
+  setDoc(entryRef(dateKey), dayData).catch(e => {
+    console.error('Firestore write failed:', e.message);
+    setAutosaveStatus('error', 'Saved on this device only. Cloud sync failed.');
+  });
+}
+
 async function loadDay(dateKey) {
-  if (auth.currentUser) {
+  const local = loadAllData()[dateKey] || null;
+  if (auth.currentUser && navigator.onLine) {
     try {
-      const snap = await getDoc(doc(db,'users',auth.currentUser.uid,'entries',dateKey));
+      const snap = await withTimeout(getDoc(entryRef(dateKey)), 4000);
       if (snap.exists()) {
-        const data=snap.data(); const all=loadAllData(); all[dateKey]=data; saveAllData(all); return data;
+        const cloud = snap.data();
+        if (isNewer(local, cloud)) { pushDay(dateKey, local); return local; }
+        const all = loadAllData(); all[dateKey] = cloud; saveAllData(all); return cloud;
       }
     } catch(e) { console.warn('Firestore read failed:', e.message); }
   }
-  return loadAllData()[dateKey] || null;
+  return local;
 }
-async function saveDay(dateKey, dayData) {
-  const all=loadAllData(); all[dateKey]=dayData; saveAllData(all);
-  if (auth.currentUser) {
-    try { await setDoc(doc(db,'users',auth.currentUser.uid,'entries',dateKey), dayData); }
-    catch(e) { console.error('Firestore write failed:', e.message); }
-  }
+function saveDay(dateKey, dayData) {
+  const all=loadAllData(); all[dateKey]=dayData;
+  const stored = saveAllData(all);
+  pushDay(dateKey, dayData);
+  return stored;
 }
 async function syncAllFromFirestore() {
   if (!auth.currentUser) return;
   try {
-    const snapshot = await getDocs(collection(db,'users',auth.currentUser.uid,'entries'));
-    const all = {};
-    snapshot.forEach(d => { all[d.id]=d.data(); });
-    saveAllData(all);
+    const snapshot = await withTimeout(getDocs(collection(db,'users',auth.currentUser.uid,'entries')), 8000);
+    const cloud = {};
+    snapshot.forEach(d => { cloud[d.id]=d.data(); });
+    const merged = loadAllData();
+    const toPush = Object.keys(merged).filter(k => !cloud[k] || isNewer(merged[k], cloud[k]));
+    Object.entries(cloud).forEach(([k, v]) => { if (!toPush.includes(k)) merged[k] = v; });
+    saveAllData(merged);
+    toPush.forEach(k => pushDay(k, merged[k]));
   } catch(e) { console.warn('Sync failed:', e.message); }
 }
 
@@ -357,22 +392,18 @@ function _updatePointsDisplay() {
   const allTextareas = [...document.querySelectorAll('.entry-text')];
   const domFilled = allTextareas.filter(el => el.value.trim().length > 0).length;
 
-  console.log('[⭐ points] textareas found:', allTextareas.length, '| filled:', domFilled);
 
   // 2. Count saved entries on every OTHER day from localStorage
-  const todayKey = dateToKey(state.currentDate);
-  console.log('[⭐ points] todayKey:', todayKey, '| state.currentDate:', state.currentDate);
+  const shownKey = state.renderedKey || dateToKey(state.currentDate);
 
   const all = loadAllData();
-  console.log('[⭐ points] all keys in localStorage:', Object.keys(all));
 
   let savedOtherDays = 0;
   Object.entries(all).forEach(([key, day]) => {
-    if (key === todayKey) return;
+    if (key === shownKey) return;
     const count = (day.gratitudes || []).filter(g => g.text?.trim()).length;
     savedOtherDays += count;
   });
-  console.log('[⭐ points] savedOtherDays:', savedOtherDays);
 
   // 3. Streak bonus
   const completedDays = Object.keys(all).filter(k => all[k]?.completed).sort();
@@ -393,11 +424,28 @@ function _updatePointsDisplay() {
   const earned    = domFilled + savedOtherDays + streakBonus;
   const available = Math.max(0, earned - spent);
 
-  console.log('[⭐ points] earned:', earned, '| spent:', spent, '| available:', available);
 
   const el = document.getElementById('points-total');
-  console.log('[⭐ points] points-total element:', el, '| current text:', el?.textContent);
   if (el) el.textContent = available;
+  updateDayProgress(domFilled);
+}
+
+/** The three seeds under the date: one fills for each thing written. */
+let _progressKey = null, _progressDone = false;
+function updateDayProgress(filled) {
+  const box = document.getElementById('day-progress');
+  if (!box || !state.renderedKey) return;
+  const n = Math.min(filled, CONFIG.MIN_ENTRIES);
+  const done = n >= CONFIG.MIN_ENTRIES;
+  box.querySelectorAll('.seed').forEach((seed, i) => seed.classList.toggle('on', i < n));
+  box.classList.toggle('done', done);
+  const label = done ? 'All three written' : `${n} of ${CONFIG.MIN_ENTRIES} written`;
+  const text = box.querySelector('.day-progress-label');
+  if (text.textContent !== label) text.textContent = label;
+  // Celebrate only the moment the third one is written, not when reopening a full day.
+  const celebrate = done && !_progressDone && _progressKey === state.renderedKey;
+  box.classList.toggle('celebrate', celebrate || (done && box.classList.contains('celebrate')));
+  _progressKey = state.renderedKey; _progressDone = done;
 }
 
 
@@ -407,35 +455,36 @@ function _updatePointsDisplay() {
 
 let _autoSaveTimer = null;
 
+let _statusTimer = null;
 function setAutosaveStatus(type, msg) {
   const bar = document.getElementById('autosave-bar');
   if (!bar) return;
   bar.textContent = msg;
   bar.className   = `autosave-bar ${type}`;
+  clearTimeout(_statusTimer);
+  if (type === 'saved') _statusTimer = setTimeout(() => { bar.textContent = ''; }, 3000);
 }
 
 async function performSave() {
-  const dateKey = dateToKey(state.currentDate);
+  clearTimeout(_autoSaveTimer); _autoSaveTimer = null;
+  const dateKey = state.renderedKey;
+  if (!dateKey) return;               // form is being rebuilt
   const { gratitudes, happiness } = readFormData();
   const validCount = gratitudes.filter(g => g.text.length > 0).length;
   const completed  = validCount >= CONFIG.MIN_ENTRIES;
-  setAutosaveStatus('saving', 'Saving…');
-  try {
-    await saveDay(dateKey, { gratitudes, happiness, completed, savedAt: new Date().toISOString() });
-    // Build informative status message
+  const stored = saveDay(dateKey, { gratitudes, happiness, completed, savedAt: new Date().toISOString() });
+  if (!stored) {
+    setAutosaveStatus('error', 'This device is out of space. Remove a photo and try again.');
+  } else {
     const { streakBonus } = calcDayPoints(gratitudes);
-    let msg = completed ? '✓ Saved · streak active 🔥' : `✓ Saved · ${validCount}/${CONFIG.MIN_ENTRIES} for streak`;
-    if (completed && streakBonus > 0) msg += ` · +${streakBonus} bonus ⭐`;
+    let msg = completed ? '✓ Saved · streak active' : `✓ Saved · ${validCount}/${CONFIG.MIN_ENTRIES} for streak`;
+    if (completed && streakBonus > 0) msg += ` · +${streakBonus} bonus points`;
+    if (!navigator.onLine) msg = '✓ Saved on this device. It will sync when you are online.';
     setAutosaveStatus('saved', msg);
-  } catch(e) {
-    setAutosaveStatus('error', '⚠ Save failed — check connection');
   }
   updateStatsUI();
   renderCalendar();
-  _updatePointsDisplay();          // re-sync after save (streak bonus may have changed)
-  // Check missions after every save
   await checkAndUnlockMissions();
-  setTimeout(() => { const b=document.getElementById('autosave-bar'); if(b) b.textContent=''; }, 3000);
 }
 
 function triggerAutoSave(immediate=false) {
@@ -443,6 +492,8 @@ function triggerAutoSave(immediate=false) {
   if (immediate) performSave();
   else _autoSaveTimer = setTimeout(performSave, CONFIG.AUTOSAVE_DELAY_MS);
 }
+/** Writes a pending (debounced) edit right away. */
+function flushAutoSave() { if (_autoSaveTimer) performSave(); }
 
 
 /* ╔══════════════════════════════╗
@@ -464,28 +515,25 @@ function createEntryElement(index, removable=false, data=null) {
   const div = document.createElement('div');
   div.className='gratitude-entry'; div.dataset.index=index;
   if (data?.photoUrl) div.dataset.photoUrl=data.photoUrl;
-  const catOpts = ['<option value="">No category</option>',
-    ...getActiveCategories().map(c =>
-      `<option value="${c.label}" ${data?.category===c.label?'selected':''}>${c.emoji} ${c.label}</option>`)
-  ].join('');
-  const removeBtn = removable ? `<button class="btn-remove" title="Remove">✕</button>` : '';
+  const catOpts = categoryOptionsHTML(data?.category || '');
+  const removeBtn = removable ? `<button class="btn-remove" type="button" title="Remove" aria-label="Remove this entry">✕</button>` : '';
   div.innerHTML = `
     <div class="entry-row">
       <span class="entry-number">${index+1}.</span>
-      <textarea class="entry-text" placeholder="I'm grateful for…" rows="2" data-index="${index}">${data?.text||''}</textarea>
+      <textarea class="entry-text" placeholder="I'm grateful for…" rows="2" data-index="${index}" aria-label="Gratitude ${index+1}">${esc(data?.text)}</textarea>
       ${removeBtn}
     </div>
     <div class="entry-actions">
-      <select class="entry-category" data-index="${index}">${catOpts}</select>
-      <button class="btn-photo" type="button">📷</button>
+      <select class="entry-category" data-index="${index}" aria-label="Category">${catOpts}</select>
+      <button class="btn-photo" type="button" aria-label="Add a photo" title="Add a photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.500 6H8l1.500-2h5L16 6h1.500A2.500 2.500 0 0 1 20 8.500v8a2.500 2.500 0 0 1-2.500 2.500h-11A2.500 2.500 0 0 1 4 16.500z"/><circle cx="12" cy="12.500" r="3.500"/></svg></button>
       <input type="file" class="photo-file-input" accept="image/*" style="display:none;" />
     </div>`;
   if (data?.photoUrl) attachPhotoPreview(div, data.photoUrl);
   if (data?.text?.trim()) div.classList.add('filled');
   const textarea = div.querySelector('.entry-text');
   textarea.addEventListener('input', () => {
-    console.log('[⭐ input] textarea fired, value length:', textarea.value.length);
     div.classList.toggle('filled', textarea.value.trim().length > 0);
+    autoGrow(textarea);
     _updatePointsDisplay();
     triggerAutoSave(false);
   });
@@ -499,8 +547,16 @@ function createEntryElement(index, removable=false, data=null) {
   div.querySelector('.btn-photo').addEventListener('click', () => div.querySelector('.photo-file-input').click());
   div.querySelector('.photo-file-input').addEventListener('change', e => {
     if (e.target.files[0]) handlePhotoSelected(div, e.target.files[0]);
+    e.target.value = '';              // lets the same photo be picked again
   });
   return div;
+}
+
+/** Textareas grow with the text (CSS field-sizing does it where supported). */
+function autoGrow(el) {
+  if (CSS.supports('field-sizing', 'content')) return;
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 2 + 'px';
 }
 
 function renumberEntries() {
@@ -511,8 +567,20 @@ function renumberEntries() {
   });
 }
 
+let _renderToken = 0;
 async function renderDay(dateKey) {
+  flushAutoSave();
+  const token = ++_renderToken;
+  const main = document.querySelector('.main-content');
+  const { dayName, dateStr } = formatDate(keyToDate(dateKey));
+  document.getElementById('display-day').textContent  = dateKey === todayKey() ? `Today, ${dayName}` : dayName;
+  document.getElementById('display-date').textContent = dateStr;
+  document.getElementById('btn-next').disabled = dateKey >= todayKey();
+  main.classList.add('is-loading'); main.inert = true;
   const data = await loadDay(dateKey);
+  if (token !== _renderToken) return;
+  flushAutoSave();
+  state.renderedKey = null;
   const list = document.getElementById('gratitude-list');
   list.innerHTML = '';
   const gratitudes = data?.gratitudes || [];
@@ -522,10 +590,9 @@ async function renderDay(dateKey) {
   const val = hasHappiness ? data.happiness : 10;
   document.getElementById('happiness-slider').value = val;
   updateHappinessUI(val, !hasHappiness);
-  const { dayName, dateStr } = formatDate(state.currentDate);
-  document.getElementById('display-day').textContent  = dayName;
-  document.getElementById('display-date').textContent = dateStr;
-  document.getElementById('btn-next').disabled = dateToKey(state.currentDate) >= todayKey();
+  state.renderedKey = dateKey;
+  main.classList.remove('is-loading'); main.inert = false;
+  list.querySelectorAll('.entry-text').forEach(autoGrow);
   updateStatsUI();
 
   // Archivist mission: detect viewing an entry written ≥ 30 days ago
@@ -549,8 +616,8 @@ function updateHappinessUI(value, unset = false) {
   valueEl.textContent = unset ? '–' : value;
   emojiEl.src = 'emojis/' + value + '.png';
   emojiEl.alt = CONFIG.HAPPINESS_EMOJIS[value-1];
-  emojiEl.style.transform = 'scale(1.2)';
-  setTimeout(() => { emojiEl.style.transform=''; }, 200);
+  sliderEl.style.setProperty('--fill', unset ? '0%' : `${(value - 1) / 9 * 100}%`);
+  sliderEl.setAttribute('aria-valuetext', unset ? 'Not set' : `${value} out of 10`);
 
   sliderEl.classList.toggle('is-unset', unset);
   sliderEl.dataset.unset = unset ? 'true' : 'false';
@@ -606,7 +673,9 @@ async function handlePhotoSelected(entryEl, file) {
         const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),12000));
         await Promise.race([uploadBytes(ref,resized),timeout]);
         const url=await getDownloadURL(ref);
-        ind.remove(); attachPhotoPreview(entryEl,url); triggerAutoSave(true);
+        ind.remove();
+        if (!entryEl.isConnected) { setAutosaveStatus('error', 'Photo not added: you changed day while it was uploading.'); return; }
+        attachPhotoPreview(entryEl,url); triggerAutoSave(true);
         usedFirebase=true;
       } catch(_) { /* Storage unavailable — fall through to base64 */ }
     }
@@ -643,11 +712,13 @@ function renderCalendar() {
   const days=new Date(calState.year,calState.month+1,0).getDate();
   for (let d=1;d<=days;d++) {
     const date=new Date(calState.year,calState.month,d); const key=dateToKey(date);
-    const el=document.createElement('div'); el.className='cal-day'; el.textContent=d;
+    const el=document.createElement('button'); el.type='button'; el.className='cal-day'; el.textContent=d;
+    el.setAttribute('aria-label', formatDate(date).dateStr + (allData[key]?.completed ? ', completed' : ''));
+    if (key===dateToKey(state.currentDate)) el.setAttribute('aria-current','date');
     if (key===todayKey()) el.classList.add('today');
     if (key===dateToKey(state.currentDate)) el.classList.add('selected');
     if (allData[key]?.completed) el.classList.add('completed');
-    if (key>todayKey()) el.style.opacity='0.3';
+    el.disabled = key>todayKey();
     el.addEventListener('click', async () => {
       if (key>todayKey()) return;
       state.currentDate=date; await renderDay(key); renderCalendar(); toggleCalendar(false);
@@ -661,7 +732,7 @@ function toggleCalendar(forceOpen) {
   const toggle=document.getElementById('calendar-toggle');
   const isOpen=forceOpen!==undefined ? !forceOpen : !panel.hidden;
   panel.hidden=isOpen;
-  toggle.textContent=isOpen?'📅 Open calendar':'📅 Close calendar';
+  toggle.querySelector('span').textContent=isOpen?'Open calendar':'Close calendar';
   toggle.setAttribute('aria-expanded',String(!isOpen));
   if (!isOpen) renderCalendar();
 }
@@ -688,8 +759,8 @@ function renderStatsModal(catRange='all') {
     { img:'symbols/trophy.png', value:best,        label:'Best Streak'     },
     { img:'symbols/graph.png', value:totalDays,   label:'Total Days' },
     { img:'symbols/write.png', value:entryStars,  label:'Total Entries'   },
-  ].forEach(({ icon, img, value, label }) => {
-    const iconHTML = img ? `<img src="${img}" class="stats-card-icon-img" onerror="this.replaceWith(icon||'')">` : `<div class="stats-card-icon">${icon}</div>`;
+  ].forEach(({ img, value, label }) => {
+    const iconHTML = `<img src="${img}" alt="" class="stats-card-icon-img" onerror="this.remove()">`;
     summaryRow.innerHTML+=`<div class="stats-card">${iconHTML}<div class="stats-card-value">${value}</div><div class="stats-card-label">${label}</div></div>`;
   });
 
@@ -758,6 +829,7 @@ function renderStatsModal(catRange='all') {
   document.querySelectorAll('.stats-tab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.range===catRange);
     btn.onclick=()=>{ document.querySelectorAll('.stats-tab').forEach(b=>b.classList.remove('active')); btn.classList.add('active'); renderCategoryChart(loadAllData(),btn.dataset.range); };
+    btn.type='button';
   });
 }
 
@@ -776,7 +848,7 @@ function renderCategoryChart(all,range) {
   const emojiFor=l => { const c=settings.categories.find(c=>c.label===l); return c?c.emoji:'✦'; };
   sorted.forEach(([label,count]) => {
     const pct=Math.round((count/maxCount)*100);
-    chart.innerHTML+=`<div class="chart-row"><div class="chart-label chart-label--clickable" data-cat-label="${label}" title="Go to the last entry in this category">${emojiFor(label)} ${label}</div><div class="chart-bar-wrap"><div class="chart-bar" style="width:${pct}%"></div></div><div class="chart-count">${count}</div></div>`;
+    chart.innerHTML+=`<div class="chart-row"><button type="button" class="chart-label chart-label--clickable" data-cat-label="${esc(label)}" title="Go to the last entry in this category">${esc(emojiFor(label))} ${esc(label)}</button><div class="chart-bar-wrap"><div class="chart-bar" style="width:${pct}%"></div></div><div class="chart-count">${count}</div></div>`;
   });
   chart.querySelectorAll('.chart-label--clickable').forEach(el => {
     el.addEventListener('click', () => goToLastEntryForCategory(el.dataset.catLabel));
@@ -1191,10 +1263,10 @@ function getShopState() {
   } catch(e) { return getDefaultShopState(); }
 }
 
-async function saveShopState(shopState) {
+function saveShopState(shopState) {
   localStorage.setItem(CONFIG.getUserStorageKey(CONFIG.SHOP_STORAGE_KEY), JSON.stringify(shopState));
   if (auth.currentUser) {
-    await setDoc(doc(db,'users',auth.currentUser.uid,'shop','state'), shopState)
+    setDoc(doc(db,'users',auth.currentUser.uid,'shop','state'), shopState)
       .catch(e => console.warn('Shop sync failed:', e.message));
   }
 }
@@ -1202,7 +1274,7 @@ async function saveShopState(shopState) {
 async function syncShopFromFirestore() {
   if (!auth.currentUser) return;
   try {
-    const snap = await getDoc(doc(db,'users',auth.currentUser.uid,'shop','state'));
+    const snap = await withTimeout(getDoc(doc(db,'users',auth.currentUser.uid,'shop','state')), 8000);
     if (snap.exists()) {
       const cloud  = snap.data();
       const merged = { ...getDefaultShopState(), ...cloud };
@@ -1223,7 +1295,7 @@ async function syncShopFromFirestore() {
 async function syncSettingsFromFirestore() {
   if (!auth.currentUser) return;
   try {
-    const snap = await getDoc(doc(db,'users',auth.currentUser.uid,'settings','data'));
+    const snap = await withTimeout(getDoc(doc(db,'users',auth.currentUser.uid,'settings','data')), 8000);
     if (snap.exists()) {
       const cloud = snap.data();
       localStorage.setItem(CONFIG.getUserStorageKey(CONFIG.SETTINGS_STORAGE_KEY), JSON.stringify(cloud));
@@ -1236,7 +1308,7 @@ async function syncSettingsFromFirestore() {
 async function syncProfileFromFirestore() {
   if (!auth.currentUser) return;
   try {
-    const snap = await getDoc(doc(db,'users',auth.currentUser.uid,'profile','data'));
+    const snap = await withTimeout(getDoc(doc(db,'users',auth.currentUser.uid,'profile','data')), 8000);
     if (snap.exists() && snap.data().displayName) {
       localStorage.setItem(CONFIG.getUserStorageKey(PROFILE_KEY), snap.data().displayName);
     }
@@ -1279,6 +1351,21 @@ function applyActiveItems() {
     ? `:root {\n${entries.map(([k,v]) => `  ${k}: ${v};`).join('\n')}\n}`
     : '';
 
+  const light = hex => {
+    const [r,g,b] = [1,3,5].map(i => { const c = parseInt(hex.slice(i,i+2),16)/255; return c<=0.03928 ? c/12.92 : ((c+0.055)/1.055)**2.4; });
+    return 0.2126*r + 0.7152*g + 0.0722*b;
+  };
+  const bg = vars['--color-bg'] || '#faf6f0';
+  const root = document.documentElement;
+  root.style.setProperty('--color-on-accent', light(vars['--color-accent'] || '#c2714f') > 0.36 ? '#201a17' : '#fff');
+  root.style.setProperty('--color-on-alt', light(vars['--color-accent-alt'] || '#8fad88') > 0.3 ? '#201a17' : '#fff');
+  // Pale accents need more of the text colour mixed in to stay readable on a light page.
+  const pale = light(vars['--color-accent'] || '#c2714f') > 0.36 && light(bg) > 0.2;
+  if (pale) root.style.setProperty('--color-accent-ink', 'color-mix(in srgb, var(--color-accent) 42%, var(--color-text))');
+  else root.style.removeProperty('--color-accent-ink');
+  root.style.colorScheme = light(bg) < 0.2 ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', vars['--color-surface'] || '#fff9f3');
+
   const avatarId  = active.avatar;
   const emoji     = getAvatarEmoji(avatarId);
   const sizes     = { 'header-avatar-emoji': 56, 'shop-avatar-big': 112, 'profile-avatar-display': 160 };
@@ -1297,8 +1384,7 @@ async function buyItem(itemId) {
   if (!item || getAvailablePoints() < item.cost) return false;
   shopState.owned.push(itemId);
   shopState.spent += item.cost;
-  await saveShopState(shopState);
-  await syncShopFromFirestore();
+  saveShopState(shopState);
   updateStatsUI();
   return true;
 }
@@ -1309,8 +1395,7 @@ async function equipItem(itemId) {
   if (MISSIONS.some(m => m.id===itemId)) {
     if (!shopState.unlockedMissions.includes(itemId)) return;
     shopState.active.avatar = itemId;
-    await saveShopState(shopState);
-    await syncShopFromFirestore();
+    saveShopState(shopState);
     applyActiveItems();
     return;
   }
@@ -1319,8 +1404,7 @@ async function equipItem(itemId) {
   const item = findItemById(itemId);
   if (!item) return;
   shopState.active[item._type] = itemId;
-  await saveShopState(shopState);
-  await syncShopFromFirestore();
+  saveShopState(shopState);
   applyActiveItems();
 }
 
@@ -1950,18 +2034,20 @@ async function checkAndUnlockMissions() {
   const shopState = getShopState();
   let changed     = false;
 
+  const fresh = [];
   MISSIONS.forEach(mission => {
     if (shopState.unlockedMissions.includes(mission.id)) return; // already done
     const current = mission.progress(all, stats);
     if (current >= mission.target) {
       shopState.unlockedMissions.push(mission.id);
       changed = true;
-      showMissionUnlockedToast(mission);
+      fresh.push(mission);
     }
   });
+  if (fresh.length) showMissionUnlockedToast(fresh[fresh.length-1], fresh.length);
 
   if (changed) {
-    await saveShopState(shopState);
+    saveShopState(shopState);
     // Live-update missions tab if it's open
     if (document.getElementById('shopModal').style.display !== 'none' && _shopActiveTab==='missions') {
       renderShopTab('missions');
@@ -1969,24 +2055,26 @@ async function checkAndUnlockMissions() {
   }
 }
 
-/** Bottom-right toast that slides up and auto-dismisses */
-function showMissionUnlockedToast(mission) {
-  const toast = document.createElement('div');
+/** Toast that slides up, opens the Missions tab on tap, and auto-dismisses */
+function showMissionUnlockedToast(mission, count = 1) {
+  document.querySelector('.mission-toast')?.remove();
+  const toast = document.createElement('button');
+  toast.type='button';
   toast.className='mission-toast';
+  toast.setAttribute('aria-live','polite');
   toast.innerHTML=`
     <span class="mission-toast-emoji">${avatarImgHTML(mission.id, mission.emoji, 40)}</span>
-    <div class="mission-toast-body">
-      <div class="mission-toast-title">Mission unlocked!</div>
-      <div class="mission-toast-name">${mission.name}</div>
-      <div class="mission-toast-hint">New avatar available in Shop → Missions</div>
-    </div>
+    <span class="mission-toast-body">
+      <span class="mission-toast-title">${count > 1 ? `${count} missions unlocked` : 'Mission unlocked'}</span>
+      <span class="mission-toast-name">${mission.name}</span>
+      <span class="mission-toast-hint">Tap to see your new avatar${count > 1 ? 's' : ''}</span>
+    </span>
   `;
+  const dismiss = () => { toast.classList.remove('mission-toast--visible'); setTimeout(() => toast.remove(), 450); };
+  toast.addEventListener('click', () => { dismiss(); openShopModal('missions'); });
   document.body.appendChild(toast);
   requestAnimationFrame(() => requestAnimationFrame(() => toast.classList.add('mission-toast--visible')));
-  setTimeout(() => {
-    toast.classList.remove('mission-toast--visible');
-    setTimeout(() => toast.remove(), 450);
-  }, 4500);
+  setTimeout(dismiss, 4500);
 }
 
 
@@ -2038,18 +2126,78 @@ function closeProfileModal() { document.getElementById('profileModal').style.dis
    ║  15. EVENT LISTENERS         ║
    ╚══════════════════════════════╝ */
 
+async function goToDay(date, animate = false) {
+  const key = dateToKey(date);
+  if (key > todayKey() || !auth.currentUser) return;
+  const direction = key < (state.renderedKey || key) ? -1 : 1;
+  const changed = key !== state.renderedKey;
+  state.currentDate = date;
+  await renderDay(key);
+  calState.year = date.getFullYear(); calState.month = date.getMonth();
+  renderCalendar();
+  if (animate && changed && state.renderedKey === key && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.querySelector('.main-content').animate(
+      [{ opacity:0, transform:`translateX(${direction*16}px)` }, { opacity:1, transform:'none' }],
+      { duration:200, easing:'cubic-bezier(0.23, 1, 0.32, 1)' });
+  }
+}
+
 function initEventListeners() {
 
   // Date navigation
-  document.getElementById('btn-prev').addEventListener('click', async () => {
-    state.currentDate=addDays(state.currentDate,-1);
-    await renderDay(dateToKey(state.currentDate)); renderCalendar();
+  document.getElementById('btn-prev').addEventListener('click', e => goToDay(addDays(state.currentDate,-1), e.detail > 0));
+  document.getElementById('btn-next').addEventListener('click', e => goToDay(addDays(state.currentDate,1), e.detail > 0));
+  document.getElementById('todayBtn').addEventListener('click', e => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    goToDay(new Date(), e.detail > 0);
   });
-  document.getElementById('btn-next').addEventListener('click', async () => {
-    const next=addDays(state.currentDate,1);
-    if (dateToKey(next)<=todayKey()) {
-      state.currentDate=next; await renderDay(dateToKey(state.currentDate)); renderCalendar();
-    }
+
+  // Swipe on the date to move between days
+  const dateBox = document.querySelector('.date-display');
+  let startX = null;
+  dateBox.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') startX = e.clientX; });
+  dateBox.addEventListener('pointercancel', () => { startX = null; });
+  dateBox.addEventListener('pointerup', e => {
+    if (startX === null) return;
+    const dx = e.clientX - startX; startX = null;
+    if (Math.abs(dx) > 50) goToDay(addDays(state.currentDate, dx > 0 ? -1 : 1), true);
+  });
+
+  // Keyboard: Escape closes, arrows change day (when not typing)
+  document.addEventListener('keydown', e => {
+    const open = [...document.querySelectorAll('.modal-overlay')].find(m => m.style.display !== 'none');
+    if (e.key === 'Escape' && open && (open.id !== 'login-modal' || auth.currentUser)) { open.style.display='none'; return; }
+    if (open || e.altKey || e.ctrlKey || e.metaKey || e.target.closest('input, textarea, select')) return;
+    if (e.key === 'ArrowLeft')  goToDay(addDays(state.currentDate,-1));
+    if (e.key === 'ArrowRight') goToDay(addDays(state.currentDate,1));
+  });
+
+  // Move focus into a dialog when it opens, give it back when it closes
+  let opener = null;
+  document.querySelectorAll('.modal-overlay').forEach(overlay => {
+    let wasOpen = false;
+    new MutationObserver(() => {
+      const isOpen = overlay.style.display !== 'none';
+      if (isOpen === wasOpen) return;
+      wasOpen = isOpen;
+      const app = document.getElementById('app-container');
+      if (isOpen) { opener = document.activeElement; app.inert = true; overlay.querySelector('.modal-box').focus({ preventScroll:true }); }
+      else { app.inert = false; opener?.focus?.({ preventScroll:true }); }
+    }).observe(overlay, { attributes:true, attributeFilter:['style'] });
+  });
+
+  // An app left open overnight must move on to the new day
+  let lastToday = todayKey();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { flushAutoSave(); return; }
+    if (todayKey() === lastToday) return;
+    const wasOnToday = state.renderedKey === lastToday;
+    lastToday = todayKey();
+    if (wasOnToday) goToDay(new Date()); else document.getElementById('btn-next').disabled = false;
+  });
+  window.addEventListener('pagehide', flushAutoSave);
+  window.addEventListener('online', async () => {
+    await syncAllFromFirestore(); setAutosaveStatus('saved', '✓ Back online and synced'); renderCalendar(); updateStatsUI();
   });
 
   // Add entry
@@ -2127,6 +2275,7 @@ function initEventListeners() {
   });
 
   // Login modal
+  document.querySelector('.login-form').addEventListener('submit', e => e.preventDefault());
   document.getElementById('close-login-modal').addEventListener('click', () => showLoginModal(false));
   document.getElementById('btn-google-login').addEventListener('click', async () => {
     try { await signInWithPopup(auth,googleProvider); showLoginModal(false); }
@@ -2156,6 +2305,7 @@ function initEventListeners() {
 
 function showLoginModal(visible) {
   document.getElementById('login-modal').style.display=visible?'flex':'none';
+  document.getElementById('close-login-modal').hidden = !auth.currentUser;
   if (visible) {
     document.getElementById('login-error').style.display='none';
     document.getElementById('login-email').value='';
@@ -2171,38 +2321,32 @@ function showLoginError(msg) {
    ║  16. INIT                    ║
    ╚══════════════════════════════╝ */
 
-async function init(user) {
-  state.currentDate = new Date();
-  initEventListeners();
-
-  const overlay = document.getElementById('loading-overlay');
-  const removeOverlay = () => {
-    if (overlay) { overlay.classList.add('hidden'); setTimeout(() => overlay.remove(), 500); }
-  };
-
-  if (!user) {
-    hideApp();
-    removeOverlay();
-    return;
-  }
-
+async function loadUserData() {
+  settings = defaultSettings();
+  loadSettings();                       // local copy first, cloud overrides it
   try {
-    await syncAllFromFirestore();
-    await syncShopFromFirestore();
-    await syncSettingsFromFirestore();
-    await syncProfileFromFirestore();
+    await Promise.all([
+      syncAllFromFirestore(), syncShopFromFirestore(),
+      syncSettingsFromFirestore(), syncProfileFromFirestore(),
+    ]);
   } catch (err) {
     console.warn('Sync failed, loading from local cache:', err);
   }
-
-  loadSettings();
   applyActiveItems();
+  state.currentDate = new Date();
+  calState.year = state.currentDate.getFullYear(); calState.month = state.currentDate.getMonth();
   await renderDay(dateToKey(state.currentDate));
   renderCalendar();
   updateStatsUI();
-  await checkAndUnlockMissions();
   showApp();
-  removeOverlay();
+  await checkAndUnlockMissions();
+}
+
+async function init(user) {
+  initEventListeners();
+  const overlay = document.getElementById('loading-overlay');
+  if (user) await loadUserData(); else hideApp();
+  if (overlay) { overlay.classList.add('hidden'); setTimeout(() => overlay.remove(), 500); }
 }
 
 let _initialized = false;
@@ -2211,18 +2355,11 @@ onAuthStateChanged(auth, async user => {
   if (!_initialized) {
     _initialized = true;
     await init(user);
+  } else if (user) {
+    await loadUserData();
   } else {
-    if (user) {
-      await syncAllFromFirestore();
-      await syncShopFromFirestore();
-      applyActiveItems();
-      await renderDay(dateToKey(state.currentDate));
-      renderCalendar();
-      updateStatsUI();
-      showApp();
-    } else {
-      hideApp();
-    }
+    state.renderedKey = null;
+    hideApp();
   }
 });
 
@@ -2234,3 +2371,5 @@ function hideApp() {
   document.getElementById('app-container').style.display = 'none';
   showLoginModal(true);
 }
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW:', e.message));
