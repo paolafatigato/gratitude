@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Prompt avatar · Gemini</title>
+<style>
+  :root{
+    --bg:#fbf6ef; --card:#fff; --ink:#22141f; --soft:#7b6b76; --line:#ecdfd3;
+    --orange:#fd9729; --indigo:#685ac8; --lav:#efe4fb; --green:#4f9e43; --teal:#168f8f; --pink:#d9486a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+  button,input,textarea,select{font:inherit;color:inherit}
+  button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 14px}
+  button:hover{border-color:var(--indigo)}
+  button:focus-visible,textarea:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--indigo);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--indigo);border-color:var(--indigo);color:#fff}
+  header{padding:18px 20px 10px;max-width:1180px;margin:auto}
+  h1{margin:0 0 4px;font-size:1.5rem}
+  .count{color:var(--soft);margin:0}
+  .bar{height:8px;background:var(--line);border-radius:9px;overflow:hidden;margin:10px 0}
+  .bar i{display:block;height:100%;background:var(--green);width:0}
+  .filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+  .filters .sep{width:1px;height:24px;background:var(--line);margin:0 6px}
+  #search{border:1px solid var(--line);border-radius:999px;padding:6px 14px;background:var(--card);min-width:170px}
+  main{display:grid;grid-template-columns:270px 1fr;gap:16px;max-width:1180px;margin:auto;padding:0 20px 40px;align-items:start}
+  nav{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:6px;max-height:80vh;overflow:auto;position:sticky;top:10px}
+  nav button{display:flex;gap:8px;align-items:center;width:100%;text-align:left;border:0;border-radius:12px;padding:7px 10px}
+  nav button.on{background:var(--lav)}
+  nav .dot{width:10px;height:10px;border-radius:50%;flex:none;background:var(--line)}
+  nav small{margin-left:auto;color:var(--soft)}
+  .s-fatto .dot{background:var(--teal)} .s-modificato .dot{background:var(--orange)} .s-inserito .dot{background:var(--green)}
+  article{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px;min-width:0}
+  .top{display:flex;gap:14px;align-items:center}
+  .thumb{width:84px;height:84px;border-radius:20px;background:var(--bg);display:grid;place-items:center;font-size:2.4rem;flex:none;overflow:hidden}
+  .thumb img{width:100%;height:100%;object-fit:contain}
+  h2{margin:0;font-size:1.35rem}
+  .meta{color:var(--soft);margin:0}
+  code{background:var(--bg);border-radius:6px;padding:1px 6px}
+  .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:14px 0}
+  .label{color:var(--soft);margin-right:4px}
+  #status button[data-v="fatto"][aria-pressed="true"]{background:var(--teal);border-color:var(--teal)}
+  #status button[data-v="modificato"][aria-pressed="true"]{background:#c26a00;border-color:#c26a00}
+  #status button[data-v="inserito"][aria-pressed="true"]{background:var(--green);border-color:var(--green)}
+  textarea{width:100%;border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:#fffdfb;resize:vertical;line-height:1.55}
+  .primary{background:var(--orange);border-color:var(--orange);font-weight:600;padding:10px 22px}
+  .refs{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0 0}
+  .refs a{width:58px;height:58px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff}
+  .refs img{width:100%;height:100%;object-fit:contain}
+  details{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+  summary{cursor:pointer;color:var(--soft)}
+  .warn{color:var(--pink)}
+  .pager{display:flex;justify-content:space-between;align-items:center;margin-top:18px}
+  .empty{color:var(--soft);text-align:center;padding:40px}
+  #toast{position:fixed;bottom:20px;left:50%;translate:-50% 0;background:var(--ink);color:#fff;padding:9px 18px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s}
+  #toast.show{opacity:1}
+  @media(max-width:760px){
+    main{grid-template-columns:1fr}
+    nav{position:static;max-height:200px;order:2}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Prompt per i nuovi avatar 🎨</h1>
+  <p class="count" id="count"></p>
+  <div class="bar"><i id="bar"></i></div>
+  <div class="filters">
+    <span id="fStatus"></span>
+    <span class="sep"></span>
+    <span id="fType"></span>
+    <span class="sep"></span>
+    <input id="search" type="search" placeholder="Cerca un nome…" aria-label="Cerca un avatar">
+    <button id="export">Salva copia</button>
+    <button id="import">Carica copia</button>
+    <input id="file" type="file" accept=".json" hidden>
+  </div>
+</header>
+
+<main>
+  <nav id="list" aria-label="Elenco avatar"></nav>
+  <article id="card"></article>
+</main>
+<div id="toast" role="status"></div>
+
+<script>
+/* ═══ STILI COMUNI (modificabili anche dalla pagina) ═══ */
+const STYLES = {
+  semplice: {
+    nome: 'Testolina piatta',
+    refs: ['avatar1','avatar2','avatar3','avatar4','avatar5'],
+    text: `STYLE: copy exactly the hand-drawn style of the attached reference images. One single chunky character, head only, seen from the front, filling about 85% of a square 1:1 canvas. Irregular, slightly wobbly organic silhouette drawn by hand. Completely flat solid colours, 2 or 3 colours in total plus white and a near-black (#0F0210). No outlines around the body, no gradients, no 3D, no texture. Very simple face: big white-rimmed eyes or short vertical oval eyes, tiny curved mouth. At most one accessory. Naive, playful, sticker-like, readable even at 48 pixels. Pure flat white background (#FFFFFF), no shadow, no text, no border, no watermark.`
+  },
+  illustrato: {
+    nome: 'Personaggio illustrato',
+    refs: ['mis_abundant','mis_athlete','mis_resilient','mis_sad','avatar6'],
+    text: `STYLE: copy exactly the hand-painted digital illustration style of the attached reference images. One original cute creature, whole figure or half figure, centred, filling about 85% of a square 1:1 canvas. Soft rounded irregular shapes, expressive hands, big glossy black eyes (or closed eyes with long lashes). Bright saturated palette: orange #FD9729, red-orange #F8401A, indigo #685AC8, lavender #D7B8F0, teal #36C9C9, lime #D9FF0A, pink #FF9AAA, green #76C464. Cel shading with soft brush blending, contour lines in a darker shade of each colour (not heavy black), small white glossy highlight dashes, one or two tiny four-point yellow sparkles. Flat 2D, no photorealism, no 3D render, no vector-perfect lines. Pure flat white background (#FFFFFF), no scenery, no ground shadow, no text, no letters, no border, no watermark.`
+  }
+};
+
+/* ═══ DATI ═══ [id, emoji, nome, sfida / descrizione, stile, [[idea, soggetto], …]] */
+const M = [
+['mis_ecstatic','🤩','Pure Joy','Un punteggio di felicità 10','illustrato',[
+  ['Stella che salta','A chubby yellow-orange star creature jumping in the air with arms and legs wide open, star-shaped sparkles in its huge eyes, open laughing mouth, pink cheeks.'],
+  ['Spara-coriandoli','A small pink creature shaped like a party popper, bursting with multicolour confetti and ribbons from the top of its head, eyes squeezed shut in pure joy, both arms raised.']]],
+['mis_sunshine','🌈','Sunshine Streak','Felicità 8 o più in 5 giorni diversi','illustrato',[
+  ['Scivolo arcobaleno','A round sun-like creature sliding down a thick wobbly rainbow as if it were a slide, arms up, huge smile.'],
+  ['Cinque soli','A cheerful teal creature holding a string with exactly five tiny smiling suns, like a bunch of balloons.'],
+  ['Lumaca arcobaleno','A happy snail whose big spiral shell is made of rainbow stripes, a little sun balanced on one antenna.']]],
+['mis_love','🥰','Lovebird','Categoria Love 5 volte','illustrato',[
+  ['Due pappagallini','Two plump lovebirds, one pink and one orange, snuggled cheek to cheek with closed eyes, their two tail feathers curling together into a heart shape.'],
+  ['Abbraccio al cuore','A soft lavender creature hugging a giant glossy red-pink heart bigger than itself, cheek pressed against it, eyes closed.']]],
+['mis_nerd','🤓','Scholar','Categoria School 5 volte','illustrato',[
+  ['Gufo sui libri','A round indigo owl creature with huge round glasses, sitting on a wobbly stack of three colourful books, holding a fourth open book, one finger raised as if explaining.'],
+  ['Segnalibro vivente','A small green creature peeking out from inside a giant open book, big round glasses, a ribbon bookmark used as a scarf.']]],
+['mis_family','🏠','Family First','Categoria Family 5 volte','illustrato',[
+  ['Casa che abbraccia','A soft rounded house-shaped creature with a red-orange roof as its hair, hugging three tiny creatures of different sizes and colours in its arms.'],
+  ['Nido','A big feathery mother-like creature curled into a round nest, three tiny sleepy babies of different colours tucked under its wings.']]],
+['mis_bestfriend','🫂','Best Friends','Categoria Friendship 5 volte','illustrato',[
+  ['Due amici diversi','Two very different creatures, one tall skinny teal and one small round orange, hugging tightly side by side and laughing.'],
+  ['Braccialetti','Two hands of two different colours doing a secret handshake, each wearing a matching friendship bracelet, two tiny smiling faces drawn on the thumbs.']]],
+['mis_wellness','🌿','Wellness','Categoria Health 5 volte','illustrato',[
+  ['Piantina che medita','A calm green sprout creature sitting cross-legged in a meditation pose, two big leaves growing from its head, eyes closed, floating a little above the ground.'],
+  ['Tisana calda','A relaxed pink creature soaking inside a giant teacup like a bathtub, cucumber slices on its eyes, a mint leaf on its head.']]],
+['mis_hustle','🧑‍💻','Hustle','Categoria Work 5 volte','illustrato',[
+  ['Polpo multitasking','A purple octopus creature doing many things at once: typing on a small laptop, holding a coffee mug, a pencil, a phone and a sticky note, focused but smiling.'],
+  ['Ape in ufficio','A chubby busy bee with tiny glasses and a tie, flying while carrying a laptop under one arm and a coffee in the other hand.']]],
+['mis_journal50','✍️','Journaler','50 voci scritte in totale','illustrato',[
+  ['Matita felice','A plump pencil-shaped creature with a pink eraser hat, writing a flowing curly line with its own tip, tongue sticking out in concentration.'],
+  ['Diario con le gambe','A little notebook creature with a ribbon tail and thin legs, hugging a pencil, its pages fluttering like hair.'],
+  ['Calamaro inchiostro','A small indigo squid holding a quill in one tentacle and dripping glossy ink drops, content smile.']]],
+['mis_explorer','🗺️','Explorer','4 categorie diverse in un giorno','illustrato',[
+  ['Esploratore con mappa','A small orange creature with a big explorer hat and backpack, holding an unfolded map with a dotted route and four coloured marks (no letters).'],
+  ['Bussola','A round compass-shaped creature with a spinning needle as a nose, waving, four little coloured pennants around it.'],
+  ['Collezionista di 4 oggetti','A curious teal creature with four arms, each holding a different object: a red heart, a book, a ball and a green leaf.']]],
+['mis_overflow','🌊','Overflow','10 o più voci in un giorno','illustrato',[
+  ['Surfista','A joyful lavender creature surfing on a big curling teal wave made of liquid, with little paper notes floating in the foam.'],
+  ['Barattolo che trabocca','A glass jar creature so full of colourful folded paper notes and stars that they overflow from the top of its head, surprised happy face.'],
+  ['Creatura-onda','A creature made entirely of a curling ocean wave, its foam crest as fluffy hair, big glossy eyes, arms of water spread wide.']]],
+['mis_novelist','📖','Novelist','Una voce di più di 100 parole','illustrato',[
+  ['Macchina da scrivere','A cute typewriter-shaped creature with a very long sheet of paper flowing out of its head and curling all around it (wavy lines instead of letters).'],
+  ['Pergamena lunghissima','A tiny creature with round glasses, wrapped like in a scarf by an incredibly long paper scroll covered in squiggly lines, still writing.'],
+  ['Scrittore notturno','A sleepy-eyed purple creature in a soft beret, holding a quill, sitting on a mountain of written pages, a small candle beside it.']]],
+['mis_wordsmith','✒️','Wordsmith','Più di 500 parole in totale','illustrato',[
+  ['Fabbro di parole','A strong little creature in a leather apron hammering a glowing shape on an anvil, colourful abstract speech bubbles flying off like sparks.'],
+  ['Ragno tessitore','A friendly fluffy spider knitting a long colourful scarf out of a single curly ink line.'],
+  ['Giocoliere','A lime-green creature juggling several colourful empty speech bubbles, proud smile.']]],
+['mis_deepdive','🔬','Deep Dive','50+ parole in una voce, in 3 giorni diversi','illustrato',[
+  ['Palombaro','A small orange creature wearing a big round glass diving helmet, sinking peacefully with three bubbles, holding a glowing pearl.'],
+  ['Pesce lanterna','A round deep-sea anglerfish creature, indigo and teal, with a glowing lantern on its forehead, tiny cute fangs, curious eyes.'],
+  ['Lente d’ingrandimento','A tiny scientist creature looking through a giant magnifying glass that makes one of its eyes enormous.']]],
+['mis_earlybird','🌅','Early Bird','7 giorni di fila, prima che finisca la giornata','illustrato',[
+  ['Uccellino col caffè','A fluffy round yellow bird with messy morning feathers, half-open eyes, holding a steaming mug bigger than its belly, a tiny rising sun behind its head.'],
+  ['Galletto sveglia','A small rooster creature wearing a sleep cap, hugging a red alarm clock, proudly crowing.']]],
+['mis_centurion','💯','Centurion','100 voci scritte in totale','illustrato',[
+  ['Centurione morbido','A tiny chubby creature dressed as a Roman centurion, oversized helmet with a red-orange brush crest, holding a giant pencil as a spear.'],
+  ['Millepiedi','A long smiling centipede curled in a spiral, with lots of tiny feet each wearing a different coloured sock.'],
+  ['Tartaruga antica','An old wise turtle whose shell is a tower of stacked colourful notebooks, small sparkle on top.']]],
+['mis_week','🗓️','First Week','7 giorni consecutivi completati','illustrato',[
+  ['Bruco a 7 anelli','A happy caterpillar made of exactly seven round segments, each a different rainbow colour, wearing a tiny party hat.'],
+  ['Calendario','A square calendar-page creature with ring binders as ears, seven small coloured stars on its belly, giving a thumbs up.'],
+  ['Sette palloncini','A small proud creature floating while holding exactly seven balloons of different colours.']]],
+['mis_champion','🏆','Champion','30 giorni completati in totale','illustrato',[
+  ['Coppa vivente','A golden trophy-shaped creature whose two handles are its ears, winking, confetti around.'],
+  ['Campione sul podio','A small muscular orange creature with a laurel crown and a big medal, raising a trophy above its head, standing on a tiny podium.']]],
+['mis_legend','⚡','Legend','Serie di 30 giorni','illustrato',[
+  ['Drago leggendario','A small majestic baby dragon, indigo with lime and teal wings, a zig-zag lightning tail, proud calm eyes, golden sparkles.'],
+  ['Creatura fulmine','A creature shaped like a plump lightning bolt, electric yellow fading to indigo at the feet, confident smile, little sparks around its hands.'],
+  ['Unicorno cosmico','A round lavender unicorn creature with a starry flowing mane and a golden horn, eyes closed, serene and legendary.']]],
+['mis_phoenix','🐦‍🔥','Phoenix','Tornare a scrivere dopo più di 3 giorni','illustrato',[
+  ['Piccola fenice','A baby phoenix rising from a small pile of soft grey ash, wings open, feathers fading from red-orange to yellow to indigo, hopeful big eyes.'],
+  ['Germoglio dal tronco','A tiny green sprout creature waking up and stretching out of an old brown tree stump, yawning happily.']]],
+['mis_archivist','📜','Archivist','Rileggere una voce di almeno un mese fa','illustrato',[
+  ['Vecchia tartaruga','A gentle old creature with half-moon glasses, carefully unrolling a yellowed scroll with squiggly lines, a soft nostalgic smile.'],
+  ['Fantasmino di biblioteca','A small translucent lavender ghost carrying a stack of old dusty letters tied with a ribbon.'],
+  ['Capsula del tempo','A curious mole creature opening a treasure chest full of old photos and folded letters, soft golden light on its face.']]]
+];
+
+const S = [
+['avatar7','⚡','Dlullo','Calmly turbulent','semplice',30,[
+  ['Occhi calmi, capelli in tempesta','An electric-blue blob whose top is a wild tangle of zig-zag spikes, while its eyes are two peaceful closed curves and its mouth a tiny serene smile.'],
+  ['Nuvola temporalesca zen','A dark indigo cloud-shaped head with two small yellow lightning bolts hanging from it, completely relaxed closed eyes.']]],
+['avatar8','🌶️','Blolly','Cleverly absurd','semplice',30,[
+  ['Peperoncino occhialuto','A red-orange chili-shaped head with a curly green stem, one round monocle, one raised eyebrow, smug tiny smile.'],
+  ['Teiera in testa','A lime-green blob wearing an upside-down teapot as a hat, looking very intelligent and serious, one tiny finger-like antenna raised.']]],
+['avatar9','🌌','Cloz','Cold as fire','semplice',40,[
+  ['Fiamma di ghiaccio','A flame-shaped head made in flat icy teal and pale blue, with warm orange cheeks, cool half-closed eyes.'],
+  ['Galassia','A deep indigo irregular head with a few tiny white stars on it and a small orange flame tuft, calm distant eyes.']]],
+['avatar10','🎲','Flurp','Loudly silent','semplice',40,[
+  ['Urlo muto','A pink blob with its mouth wide open in a huge silent shout, eyes squeezed, and a small black X-shaped plaster floating over one cheek.'],
+  ['Dado con megafono','A rounded white-and-indigo dice-shaped head holding a big orange megaphone, but its mouth is a tiny closed dot.']]],
+['avatar11','☮️','Glibbon','Sweetly annoying','semplice',40,[
+  ['Linguaccia','A pastel pink furry-edged head with heart-shaped cheeks, winking and sticking out a red tongue.'],
+  ['Lecca-lecca appiccicoso','A lavender blob with a swirly lollipop stuck on top of its head, very big innocent eyes, cheeky grin.']]],
+['avatar12','🎮','Hollox','Deafeningly quiet','semplice',50,[
+  ['Cuffie giganti','A small grey-lavender head almost hidden by enormous orange headphones, two tiny dot eyes, no mouth.'],
+  ['Joystick','A dark indigo head with two joystick antennae and four little coloured button-like freckles, blank quiet stare.']]],
+['avatar13','✨','Jillop','Tragically funny','semplice',50,[
+  ['Lacrimone e sorriso','A yellow drop-shaped head with a huge comic tear on one side and a wide toothy grin.'],
+  ['Naso da clown','A pale blue droopy head with a round red clown nose, sad tilted eyebrows and a tiny party hat sliding off.']]],
+['avatar14','⚡','Klozzy','Shyly wild','semplice',50,[
+  ['Criniera selvaggia','A head with an enormous wild red-orange spiky mane and a tiny shy face in the middle, blushing, eyes looking sideways.'],
+  ['Nascosto dietro le zampe','A green shaggy monster with two little horns, covering half of its face with two small paws, one eye peeking out.']]],
+['avatar15','🔮','Mullon','Politely mean','semplice',60,[
+  ['Bombetta e sorrisetto','A purple head with a tiny bowler hat, half-lidded eyes, a perfectly polite but wicked little smile and one small fang.'],
+  ['Sfera di cristallo','A round teal head like a crystal ball, one eyebrow raised, pursed little mouth, holding a tiny teacup.']]],
+['avatar16','🌈','Nollix','Wisely naive','semplice',60,[
+  ['Baffi da saggio, occhi da bimbo','A soft lime-green head with long white wise eyebrows and moustache but enormous round childlike eyes.'],
+  ['Gufetto arcobaleno','A simple owl head with flat rainbow stripes on its forehead, huge wondering eyes and tiny half-moon glasses.']]],
+['avatar17','🔥','Plubby','Darkly brilliant','illustrato',70,[
+  ['Inventore oscuro','A chubby dark indigo creature with a glowing orange-yellow idea flame burning above its head, sly clever grin, goggles pushed up.'],
+  ['Corvo con lampadina','A round black-purple raven creature proudly holding a glowing light bulb that lights up its face.']]],
+['avatar18','🌠','Quixol','Vainly modest','illustrato',70,[
+  ['Pavone timido','A small peacock creature with a gigantic magnificent tail fan, but pretending to be shy, eyes closed, one hand on chest.'],
+  ['Specchietto','A pink creature secretly admiring itself in a hand mirror while blushing, a falling star clip in its hair.']]],
+['avatar19','👑','Rlomad','Clearly confused','illustrato',80,[
+  ['Corona storta','A teal creature with a golden crown slipping over one eye, a floating spiral above its head, one eye bigger than the other, shrugging with both hands.'],
+  ['Calzino sul corno','A lavender two-headed creature, each head looking in the opposite direction, both wearing one shared tiny crown.']]],
+['avatar20','🎩','Sflazzz','Seriously ridiculous','illustrato',80,[
+  ['Cilindro e papera','A very serious long-necked creature with a huge top hat, a monocle and a curly moustache, with a rubber duck sitting on the hat.'],
+  ['Giacca e pantofole','A round stern-faced orange creature in a tiny suit jacket and tie, wearing enormous fluffy bunny slippers.']]],
+['avatar21','⚛️','Trill','Sweetly bitter','illustrato',90,[
+  ['Limone candito','A lemon-shaped creature with a sugar-frosted cap, sour puckered mouth but sweet sparkling eyes.'],
+  ['Cioccolatino','A dark chocolate creature with pink strawberry glaze dripping like hair, grumpy little pout, holding a heart-shaped sweet.']]],
+['avatar22','🌙','Ullorp','Lively sedated','illustrato',90,[
+  ['Ballerino addormentato','A sleepy lavender creature dancing energetically with eyes closed, nightcap flying, a tiny crescent moon beside it.'],
+  ['Bradipo sui pattini','A half-asleep sloth creature with droopy eyes, zooming on colourful roller skates.']]],
+['avatar23','💨','Vlamp','Ecstatically restless','illustrato',100,[
+  ['Turbine','A teal whirlwind creature spinning with many flailing arms, hair blown sideways, enormous ecstatic eyes and open smile.'],
+  ['Scoiattolo frizzante','A hyperactive orange squirrel creature bouncing in mid-air with motion puffs, tail like a spring, stars in its eyes.']]],
+['avatar24','👻','Whizzop','Composed chaos','illustrato',100,[
+  ['Fantasma giocoliere','A perfectly calm lavender ghost sipping tea while cups, socks, stars and pencils orbit chaotically around it.'],
+  ['Medusa zen','A serene jellyfish creature with closed eyes, its many colourful tentacles tangled in wild knots.']]],
+['avatar25','🗿','Xylone','Scholarly confused','illustrato',120,[
+  ['Moai studente','A soft rounded stone-head creature with moss hair and round glasses, holding a book upside down, puzzled eyebrow.'],
+  ['Professore perplesso','A tall indigo creature with a graduation cap, three pairs of glasses at once, scratching its head among floating open books.']]],
+['avatar26','💎','Zlazzleton','Magnificently mediocre','illustrato',120,[
+  ['Re del nulla','A plain round beige-pink creature with a totally unimpressed face, wearing a spectacular royal cape and a giant sparkling gem crown.'],
+  ['Gemma e calzino','A creature posing majestically like a diva, holding up a single ordinary grey sock as if it were a diamond, golden sparkles everywhere.']]]
+];
+
+const ITEMS = [
+  ...M.map(([id,emoji,name,desc,style,ideas]) => ({id,emoji,name,desc,style,ideas,type:'missione'})),
+  ...S.map(([id,emoji,name,desc,style,cost,ideas]) => ({id,emoji,name,desc,style,cost,ideas,type:'shop'}))
+];
+
+const STATUS = {dafare:'Da fare', fatto:'Fatto', modificato:'Modificato', inserito:'Inserito'};
+const KEY = 'gratitude_prompt_avatar';
+const $ = s => document.querySelector(s);
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+let data = {items:{}, styles:{}, current:ITEMS[0].id};
+try { Object.assign(data, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
+
+let fStatus = 'tutti', fType = 'tutti', query = '';
+
+function save(){
+  try { localStorage.setItem(KEY, JSON.stringify(data)); }
+  catch { toast('⚠️ Non riesco a salvare in questo browser: usa "Salva copia"'); }
+}
+const rec = id => data.items[id] ??= {status:'dafare', idea:0, texts:{}, style:null, note:''};
+const statusOf = id => data.items[id]?.status || 'dafare';
+const styleText = k => data.styles[k] ?? STYLES[k].text;
+const subject = (it,i) => rec(it.id).texts[i] ?? it.ideas[i][1];
+
+function visible(){
+  return ITEMS.filter(it =>
+    (fStatus==='tutti' || statusOf(it.id)===fStatus) &&
+    (fType==='tutti' || it.type===fType) &&
+    (it.name+' '+it.desc).toLowerCase().includes(query));
+}
+
+function toast(msg){
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(()=>t.classList.remove('show'), 1800);
+}
+
+function renderHeader(){
+  const n = k => ITEMS.filter(i => statusOf(i.id)===k).length;
+  $('#count').textContent = `${ITEMS.length} avatar · ${n('dafare')} da fare · ${n('fatto')} fatti · ${n('modificato')} modificati · ${n('inserito')} inseriti`;
+  $('#bar').style.width = (100*(ITEMS.length-n('dafare'))/ITEMS.length) + '%';
+  const group = (opts, val) => Object.entries(opts).map(([k,l]) => `<button data-v="${k}" aria-pressed="${k===val}">${l}</button> `).join('');
+  $('#fStatus').innerHTML = group({tutti:'Tutti', ...STATUS}, fStatus);
+  $('#fType').innerHTML = group({tutti:'Missioni + shop', missione:'Missioni', shop:'Shop'}, fType);
+}
+
+function renderList(list){
+  $('#list').innerHTML = list.map(it => `
+    <button data-id="${it.id}" class="s-${statusOf(it.id)} ${it.id===data.current?'on':''}">
+      <span class="dot"></span><span>${it.emoji} ${it.name}</span><small>${it.ideas.length} idee</small>
+    </button>`).join('');
+  $('#list .on')?.scrollIntoView({block:'nearest'});
+}
+
+function renderCard(list){
+  const card = $('#card');
+  if (!list.length){ card.innerHTML = '<p class="empty">Nessun avatar con questi filtri 🎉</p>'; return; }
+  const it = list.find(x => x.id===data.current);
+  const r = rec(it.id);
+  const i = Math.min(r.idea, it.ideas.length-1);
+  const st = r.style || it.style;
+  const pos = list.indexOf(it);
+  const edited = r.texts[i] !== undefined;
+  card.innerHTML = `
+    <div class="top">
+      <div class="thumb"><img src="avatars/${it.id}.png" alt="" onerror="this.parentNode.textContent='${it.emoji}'"></div>
+      <div>
+        <h2>${it.name}</h2>
+        <p class="meta">${it.type==='shop' ? `Shop · ${it.cost} ⭐` : 'Missione'} · ${esc(it.desc)}</p>
+        <p class="meta">Salva come <code>avatars/${it.id}.png</code></p>
+      </div>
+    </div>
+    <div class="row" id="status"><span class="label">Stato</span>
+      ${Object.entries(STATUS).map(([k,l]) => `<button data-v="${k}" aria-pressed="${statusOf(it.id)===k}">${l}</button>`).join('')}
+    </div>
+    <div class="row" id="ideas"><span class="label">Proposta</span>
+      ${it.ideas.map((x,n) => `<button data-v="${n}" aria-pressed="${n===i}">${n+1}. ${x[0]}${r.texts[n]!==undefined?' ✏️':''}</button>`).join('')}
+    </div>
+    <textarea id="subject" rows="5" aria-label="Soggetto del prompt">${esc(subject(it,i))}</textarea>
+    <div class="row">
+      <button class="primary" id="copy">Copia prompt completo</button>
+      <button id="restore" ${edited?'':'hidden'}>Ripristina originale</button>
+      <span class="label">Stile:</span>
+      ${Object.entries(STYLES).map(([k,v]) => `<button class="styleBtn" data-v="${k}" aria-pressed="${k===st}">${v.nome}</button>`).join('')}
+    </div>
+    <div class="refs"><span class="label">Allega a Gemini:</span>
+      ${STYLES[st].refs.map(f => `<a href="avatars/${f}.png" target="_blank" title="${f}.png"><img src="avatars/${f}.png" alt="${f}"></a>`).join('')}
+    </div>
+    <details id="styleBox">
+      <summary>Testo dello stile “${STYLES[st].nome}” (vale per tutti gli avatar con questo stile)</summary>
+      <p><textarea id="styleText" rows="8" aria-label="Testo dello stile comune">${esc(styleText(st))}</textarea></p>
+      <button id="styleRestore">Ripristina stile originale</button>
+    </details>
+    <details ${r.note?'open':''}>
+      <summary>Note mie</summary>
+      <p><textarea id="note" rows="2" aria-label="Note">${esc(r.note)}</textarea></p>
+    </details>
+    <div class="pager">
+      <button id="prev">← Precedente</button>
+      <span class="label">${pos+1} di ${list.length}</span>
+      <button id="next">Successivo →</button>
+    </div>`;
+}
+
+function render(){
+  const list = visible();
+  if (list.length && !list.some(x => x.id===data.current)) data.current = list[0].id;
+  renderHeader(); renderList(list); renderCard(list);
+}
+
+function go(step){
+  const list = visible(); if (!list.length) return;
+  const pos = list.findIndex(x => x.id===data.current);
+  data.current = list[(pos+step+list.length) % list.length].id;
+  save(); render();
+}
+
+function setStatus(v){
+  const list = visible(), pos = list.findIndex(x => x.id===data.current);
+  const id = data.current;
+  rec(id).status = v;
+  // se il filtro nasconde l'avatar appena segnato, passa al successivo
+  if (fStatus!=='tutti' && fStatus!==v){
+    const next = list[pos+1] || list[pos-1];
+    if (next) data.current = next.id;
+    toast(`Segnato: ${STATUS[v]}`);
+  }
+  save(); render();
+}
+
+async function copy(text){
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const t = document.createElement('textarea'); t.value = text; document.body.append(t);
+    t.select(); document.execCommand('copy'); t.remove();
+  }
+  toast('Prompt copiato ✨');
+}
+
+const current = () => ITEMS.find(x => x.id===data.current);
+
+$('#card').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const it = current(), r = rec(it.id), i = Math.min(r.idea, it.ideas.length-1), st = r.style || it.style;
+  if (b.closest('#status')) return setStatus(b.dataset.v);
+  if (b.closest('#ideas')) r.idea = +b.dataset.v;
+  else if (b.classList.contains('styleBtn')) r.style = b.dataset.v;
+  else if (b.id==='copy') return copy(`Create an image. ${subject(it,i)}\n\n${styleText(st)}`);
+  else if (b.id==='restore') delete r.texts[i];
+  else if (b.id==='styleRestore') delete data.styles[st];
+  else if (b.id==='prev') return go(-1);
+  else if (b.id==='next') return go(1);
+  save(); render();
+});
+
+$('#card').addEventListener('input', e => {
+  const it = current(), r = rec(it.id), i = Math.min(r.idea, it.ideas.length-1), st = r.style || it.style;
+  const v = e.target.value;
+  if (e.target.id==='subject'){
+    if (v===it.ideas[i][1]) delete r.texts[i]; else r.texts[i] = v;
+    $('#restore').hidden = r.texts[i]===undefined;
+  }
+  if (e.target.id==='styleText') data.styles[st] = v;
+  if (e.target.id==='note') r.note = v;
+  save();
+});
+
+$('#list').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  data.current = b.dataset.id; save(); render();
+});
+$('#fStatus').addEventListener('click', e => { const b = e.target.closest('button'); if (b){ fStatus = b.dataset.v; render(); } });
+$('#fType').addEventListener('click', e => { const b = e.target.closest('button'); if (b){ fType = b.dataset.v; render(); } });
+$('#search').addEventListener('input', e => { query = e.target.value.trim().toLowerCase(); render(); });
+
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input,textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key==='ArrowLeft') go(-1);
+  if (e.key==='ArrowRight') go(1);
+});
+
+$('#export').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)], {type:'application/json'}));
+  a.download = 'prompt-avatar-copia.json';
+  a.click(); URL.revokeObjectURL(a.href);
+};
+$('#import').onclick = () => $('#file').click();
+$('#file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!d.items) throw 0;
+    data = {items:d.items, styles:d.styles||{}, current:d.current||ITEMS[0].id};
+    save(); render(); toast('Copia caricata');
+  } catch { toast('Questo file non è una copia valida'); }
+  e.target.value = '';
+};
+
+render();
+</script>
+</body>
+</html>
